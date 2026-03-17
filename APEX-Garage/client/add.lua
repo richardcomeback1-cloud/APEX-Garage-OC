@@ -82,6 +82,15 @@ local function waitForFirstLoad(timeoutMs)
     return fistLoad
 end
 
+
+local function distSq(a, b)
+    if not a or not b then return math.huge end
+    local dx = a.x - b.x
+    local dy = a.y - b.y
+    local dz = a.z - b.z
+    return (dx * dx) + (dy * dy) + (dz * dz)
+end
+
 local locationIndex = {}
 local locationPropspawn = {}
 for id = 1, #Config.garageDetail do
@@ -191,13 +200,13 @@ function SetActiveDepositVehicle(coords, bool)
         return nil
     end
 
-    local nearestIdx, nearestDist = nil, math.huge
+    local nearestIdx, nearestDist = nil, math.huge -- squared distance
     for i, data in ipairs(Config.depositvehicle or {}) do
         local loc = data.location
         if loc then
-            local dist = #(coords - loc)
-            if dist < nearestDist then
-                nearestDist = dist
+            local dist2 = distSq(coords, loc)
+            if dist2 < nearestDist then
+                nearestDist = dist2
                 nearestIdx  = i
             end
         end
@@ -213,21 +222,21 @@ function SetActiveDepositVehicle(coords, bool)
     Config.depositvehicle[nearestIdx].active = not not bool
 
     dprint(("[Deposit] %s (idx=%d) → active %s -> %s (dist=%.2fm)")
-        :format(label, nearestIdx, tostring(old), tostring(Config.depositvehicle[nearestIdx].active), nearestDist))
+        :format(label, nearestIdx, tostring(old), tostring(Config.depositvehicle[nearestIdx].active), math.sqrt(nearestDist)))
 
-    return nearestIdx, label, Config.depositvehicle[nearestIdx].active, nearestDist
+    return nearestIdx, label, Config.depositvehicle[nearestIdx].active, math.sqrt(nearestDist)
 end
 exports("SetActiveDepositVehicle", SetActiveDepositVehicle)
 
 -- หา "deposit garage" ใกล้ที่สุด + นับจำนวนรถที่ฝากไว้ในจุดนั้น (อิง Mystored.v.deposit)
 function GetNearestDepositInfo(coords)
-    local nearestIdx, nearestLabel, nearestDist = nil, nil, 1e9
+    local nearestIdx, nearestLabel, nearestDist = nil, nil, 1e9 -- squared distance
 
     for i, data in ipairs(Config.depositvehicle) do
         if data.location then
-            local dist = #(coords - data.location)
-            if dist < nearestDist then
-                nearestDist  = dist
+            local dist2 = distSq(coords, data.location)
+            if dist2 < nearestDist then
+                nearestDist  = dist2
                 nearestIdx   = i
                 nearestLabel = data.Label or ("Deposit_"..i)
             end
@@ -257,13 +266,13 @@ function GetNearestDepositInfo(coords)
 
     if count > 0 then
         dprint(("[Garage] Deposit ใกล้สุด: %s (%.2fm) มีรถฝากอยู่ %d คัน")
-            :format(nearestLabel, nearestDist, count))
+            :format(nearestLabel, math.sqrt(nearestDist), count))
     else
         dprint(("[Garage] Deposit ใกล้สุด: %s (%.2fm) ❌ ไม่มีรถฝาก")
-            :format(nearestLabel, nearestDist))
+            :format(nearestLabel, math.sqrt(nearestDist)))
     end
 
-    return nearestIdx, nearestLabel, nearestDist, count, plates
+    return nearestIdx, nearestLabel, math.sqrt(nearestDist), count, plates
 end
 exports("GetNearestDepositInfo", GetNearestDepositInfo)
 
@@ -289,14 +298,14 @@ function GetClosestMarker(playerCoords, markerIndex)
 
     for id = 1, #markerIndex do
         if markerIndex[id] then
-            local distance = Vdist(playerCoords.x, playerCoords.y, playerCoords.z, markerIndex[id].x, markerIndex[id].y, markerIndex[id].z)
+            local distance = distSq(playerCoords, markerIndex[id])
             if not minDistance or distance < minDistance then
                 minDistance = distance
                 closestMarker = id
             end
         end
     end
-    return closestMarker, minDistance
+    return closestMarker, (minDistance and math.sqrt(minDistance) or nil)
 end
 
 hasEnteredGarageMarker = false
@@ -386,7 +395,8 @@ local function isInSpawnGhostRange(coords)
     for _, cfg in ipairs(Config.garageDetail or {}) do
         if cfg.spawnlocation then
             local radius = (ghostCheckRadius and ghostCheckRadius > 0 and ghostCheckRadius) or cfg.GhostRadius or cfg.Radius or defaultRadius
-            if #(coords - cfg.spawnlocation) <= radius then
+            local radiusSq = radius * radius
+            if distSq(coords, cfg.spawnlocation) <= radiusSq then
                 return true
             end
         end
@@ -395,7 +405,8 @@ local function isInSpawnGhostRange(coords)
     for _, cfg in ipairs(Config.poundDetail or {}) do
         if cfg.spawnlocation then
             local radius = (ghostCheckRadius and ghostCheckRadius > 0 and ghostCheckRadius) or cfg.GhostRadius or cfg.Radius or defaultRadius
-            if #(coords - cfg.spawnlocation) <= radius then
+            local radiusSq = radius * radius
+            if distSq(coords, cfg.spawnlocation) <= radiusSq then
                 return true
             end
         end
@@ -404,7 +415,8 @@ local function isInSpawnGhostRange(coords)
     for _, cfg in ipairs(Config.depositvehicle or {}) do
         if cfg.spawnlocation then
             local radius = (ghostCheckRadius and ghostCheckRadius > 0 and ghostCheckRadius) or cfg.GhostRadius or cfg.distDelete or defaultRadius
-            if #(coords - cfg.spawnlocation) <= radius then
+            local radiusSq = radius * radius
+            if distSq(coords, cfg.spawnlocation) <= radiusSq then
                 return true
             end
         end
@@ -902,9 +914,11 @@ end)
 
 function distance(Pcoords, location, redius)
     local coords = Pcoords
-    local distance = Vdist(coords.x, coords.y, coords.z, location.x, location.y, location.z)
-    if distance <= redius then
-        return true , distance
+    local radius = tonumber(redius) or 0.0
+    local dist2 = distSq(coords, location)
+    local radiusSq = radius * radius
+    if dist2 <= radiusSq then
+        return true, math.sqrt(dist2)
     end
     return false
 end
@@ -1269,11 +1283,11 @@ Citizen.CreateThread(function()
 end)
 
 function OpenGarageNear(coords)
-    local nearestIdx, nearestLabel, nearestDist = nil, nil, 1e9
+    local nearestIdx, nearestLabel, nearestDist = nil, nil, 1e9 -- squared distance
 
     for i, data in ipairs(Config.depositvehicle) do
         if data.location then
-            local dist = #(coords - data.location)
+            local dist = distSq(coords, data.location)
             if dist < nearestDist then
                 -- nearestDist  = dist
                 -- nearestIdx   = i

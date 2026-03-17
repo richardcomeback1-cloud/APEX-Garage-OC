@@ -43,13 +43,39 @@ GarageUiAutoCloseRadius = 0.0
 createdProps = {}
 
 local garageProgressActive = false
+local cachedPlayerPed = PlayerPedId()
+local lastProgressPayload = { show = nil, duration = nil, plate = nil }
+local lastPoundDepositState = nil
+
+local function getCachedPlayerPed()
+    return cachedPlayerPed
+end
+
+local function distSq(a, b)
+    local dx = a.x - b.x
+    local dy = a.y - b.y
+    local dz = a.z - b.z
+    return (dx * dx) + (dy * dy) + (dz * dz)
+end
+
 
 local function setGarageProgressState(state, duration, plate)
     garageProgressActive = state == true
+
+    local show = garageProgressActive
+    local dur = duration or 0
+    if lastProgressPayload.show == show and lastProgressPayload.duration == dur and lastProgressPayload.plate == plate then
+        return
+    end
+
+    lastProgressPayload.show = show
+    lastProgressPayload.duration = dur
+    lastProgressPayload.plate = plate
+
     SendNUIMessage({
         action = 'spawnProgress',
-        show = garageProgressActive,
-        duration = duration or 0,
+        show = show,
+        duration = dur,
         plate = plate
     })
 end
@@ -188,7 +214,7 @@ end
 Citizen.CreateThread(function()
     while ESX == nil do
         TriggerEvent('esx:getSharedObject', function(l) ESX = l end)
-        Citizen.Wait(0)
+        Citizen.Wait(200)
     end
     dprint("[garage] ESX loaded")
 
@@ -196,10 +222,17 @@ Citizen.CreateThread(function()
 
 	while PlayerData == nil do 
 		PlayerData = ESX.GetPlayerData()
-        Citizen.Wait(0)
+        Citizen.Wait(200)
 	end 
     dprint("[garage] PlayerData loaded")
 
+end)
+
+CreateThread(function()
+    while true do
+        cachedPlayerPed = PlayerPedId()
+        Wait(1000)
+    end
 end)
 
 Citizen.CreateThread(function()
@@ -222,7 +255,7 @@ Citizen.CreateThread(function()
             local radius = tonumber(GarageUiAutoCloseRadius) or 0.0
             if radius <= 0.0 then radius = 6.0 end
 
-            local coords = GetEntityCoords(PlayerPedId())
+            local coords = GetEntityCoords(getCachedPlayerPed())
             if #(coords - GarageUiAnchorPoint) > radius then
                 closeGarageUi('out_of_range')
                 Wait(200)
@@ -262,7 +295,7 @@ end
 function loadCollisionAt(x, y, z)
     RequestCollisionAtCoord(x + 0.0, y + 0.0, z + 0.0)
     local t = GetGameTimer()
-    while not HasCollisionLoadedAroundEntity(PlayerPedId()) and (GetGameTimer() - t) < 1500 do
+    while not HasCollisionLoadedAroundEntity(getCachedPlayerPed()) and (GetGameTimer() - t) < 1500 do
         Wait(0)
         RequestCollisionAtCoord(x + 0.0, y + 0.0, z + 0.0)
     end
@@ -471,6 +504,7 @@ function buildPropZonesFromConfig()
 end
 
 local STREAM_RADIUS = 100.0
+local STREAM_RADIUS_SQ = STREAM_RADIUS * STREAM_RADIUS
 local TICK_MS       = 1000
 
 CreateThread(function()
@@ -479,14 +513,15 @@ CreateThread(function()
     while true do
         Wait(TICK_MS)
 
-        local ped   = PlayerPedId()
+        cachedPlayerPed = PlayerPedId()
+        local ped = cachedPlayerPed
         local ppos  = GetEntityCoords(ped)
 
         for i = 1, #PropZones do
             local zdef = PropZones[i]
-            local d    = #(ppos - zdef.coord)
+            local d2 = distSq(ppos, zdef.coord)
             local has  = spawnedProps[zdef.key] and DoesEntityExist(spawnedProps[zdef.key])
-            if d <= STREAM_RADIUS then
+            if d2 <= STREAM_RADIUS_SQ then
                 if not has then
                     spawnPropForZone(zdef.key, zdef.model, zdef.heading, zdef.coord)
                 end
@@ -507,8 +542,8 @@ end)
 
 RegisterNetEvent(ResourceName..':reloadData:client')
 AddEventHandler(ResourceName..':reloadData:client', function(vehicle)
-    if Config.pounddeposit then
-        -- poupounddeposit = true 
+    if Config.pounddeposit ~= nil and lastPoundDepositState ~= Config.pounddeposit then
+        lastPoundDepositState = Config.pounddeposit
         SendNUIMessage({action = 'pounddeposit', pounddeposit = Config.pounddeposit})
     end
     Mystored = vehicle
